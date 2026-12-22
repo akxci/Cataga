@@ -43,10 +43,10 @@ dt{font-weight:700}dd{margin:0}
 <body>
 <aside>
   <h1>Cataga</h1>
-  <p>Baby Mera faces off the menaces of the backyard.</p>
+  <p>Baby Mera faces off the menaces of the backyard, with all nine lives.</p>
   <dl>
-    <dt>Move</dt><dd>Arrow keys, or drag</dd>
-    <dt>Fire</dt><dd>Hold space, or hold the mouse</dd>
+    <dt>Move</dt><dd>Mouse or arrow keys</dd>
+    <dt>Fire</dt><dd>Hold the mouse button or space</dd>
     <dt>Pause</dt><dd>P</dd>
     <dt>Sound</dt><dd>M</dd>
     <dt>Cat</dt><dd>L switches photo and arcade</dd>
@@ -308,9 +308,9 @@ const KIND={
   sq:{pts:150,hp:2,shot:'acorn',name:'Squirrel'}
 };
 const LEVELS=[
-  {name:'The backyard',rows:[['sq',2],['bird',6],['liz',8],['liz',6]],dive:2.6,speed:98,shot:78,bird:'bird'},
-  {name:'The treetops',rows:[['sq',4],['bird',8],['bird',6],['liz',8]],waves:2,dive:1.6,speed:112,shot:90,bird:'jay'},
-  {name:'The rooftop',rows:[['sq',6],['bird',8],['liz',8],['liz',6]],dive:1.3,speed:122,shot:100,bird:'bird',boss:true}
+  {name:'The backyard',rows:[['sq',2],['bird',6],['liz',8],['liz',6]],waves:2,dive:2.6,speed:98,shot:78,bird:'bird'},
+  {name:'The treetops',rows:[['sq',4],['bird',8],['bird',6],['liz',8]],waves:3,dive:1.6,speed:112,shot:90,bird:'jay'},
+  {name:'The rooftop',rows:[['sq',6],['bird',8],['liz',8],['liz',6]],waves:3,dive:1.3,speed:122,shot:100,bird:'bird',boss:true}
 ];
 const touch=matchMedia('(pointer:coarse)').matches;
 const W=224,FONT='"Press Start 2P",monospace';
@@ -321,16 +321,17 @@ const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),pick=a=>a[Math.random()*a.length|0];
 
 let look=store.get('look')||'photo';const real=()=>look==='photo'&&MERA.ready===2;
-const G={mode:'title',t:0,level:0,score:0,lives:3,hi:+store.get('hi')||0,shots:0,hits:0,paused:false};
+const G={mode:'title',t:0,level:0,score:0,lives:9,hi:+store.get('hi')||0,shots:0,hits:0,paused:false};
 let big=null,killsToTreat=14; /* Big Mera, once she joins; hp is how many hits she soaks up */
 let cat,foes=[],shots=[],bombs=[],bits=[],pops=[],toys=[],boss=null,diveT=0,killsToToy=9,shake=0,nextLife=6000;
 
 /* ---------- Sound, all synthesised ---------- */
-let AC=null,out=null,muted=store.get('mute')==='1',noiseBuf,stepAt=0,stepN=0;
+let AC=null,out=null,muted=store.get('mute')==='1',noiseBuf;
 function wake(){
   try{
     if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();out=AC.createGain();out.gain.value=muted?0:.5;out.connect(AC.destination);
       noiseBuf=AC.createBuffer(1,AC.sampleRate*.4,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+    loadSong();
     if(AC.state!=='running')AC.resume().catch(()=>{});
   }catch{AC=null}
 }
@@ -356,15 +357,35 @@ const tune=(notes,gap=.1)=>notes.forEach((n,i)=>n&&tone(n,n,gap*1.6,.16,'square'
 const sfx={
   shoot(){tone(900,320,.09,.07)},pop(){tone(420,90,.16,.16);hiss(.14,.35,1500)},tink(){tone(1400,1100,.06,.12)},
   dive(){tone(1300,380,.5,.05,'triangle')},toy(){tune([523,659,784,1047],.07)},life(){tune([784,988,1175,1568],.08)},
-  start(){tune([392,523,659,784,659,784,1047],.11);meow()},clear(){tune([523,523,659,784,0,659,784,1047],.11)},
-  win(){tune([523,659,784,1047,784,1047,1319,1568],.13)},over(){tune([392,370,349,330,0,196],.17)}
+  start(){meow()},clear(){meow()},
+  win(){meow();setTimeout(meow,450,false,.62)},over(){meow(true,.8)},boss(){tone(150,45,.9,.25,'sawtooth');hiss(.4,.3,500)}
 };
-const BASS=[[131,0,196,131,165,0,196,220],[147,0,220,147,175,0,220,262],[110,110,165,0,131,131,196,165]];
-function music(dt){
-  if(!AC||muted)return;stepAt-=dt;if(stepAt>0)return;
-  stepAt=boss?.13:.19-G.level*.015;const n=BASS[G.level][stepN++%8];
-  if(n)tone(n/(stepN%32>16?1.122:1),n*.98,.13,.09,'triangle');if(stepN%4===3)hiss(.03,.06,6000);
+/* ---------- Soundtrack: swap the song by replacing music.mp3 next to this page ---------- */
+const SONG='music.mp3',LOUD=.42; /* LOUD: song volume, leaving room for the sound effects */
+let song=null,songFile=null,songNode=null,songGain=null,songAt=0,songFrom=0,songOn=false;
+songFile=fetch(SONG).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null); /* downloads while the title shows */
+async function loadSong(){
+  if(!AC||!songFile)return;const f=songFile;songFile=null;const d=await f;if(!d)return;
+  try{
+    const b=await new Promise((ok,no)=>AC.decodeAudioData(d,ok,no)),c=b.getChannelData(0);
+    /* skip the silence at each end so the loop has no gap */
+    let a=0,z=c.length-1;while(a<z&&Math.abs(c[a])<.012)a++;while(z>a&&Math.abs(c[z])<.012)z--;
+    song={b,from:a/b.sampleRate,to:Math.min(b.duration,z/b.sampleRate+.12)};songGain=AC.createGain();songGain.connect(out);
+    if(songOn&&!G.paused)songPlay();
+  }catch{song=null}
 }
+function songPlay(){
+  if(!song||songNode)return;const n=AC.createBufferSource();n.buffer=song.b;n.loop=true;n.loopStart=song.from;n.loopEnd=song.to;
+  songAt=Math.max(song.from,songAt);songFrom=AC.currentTime;n.connect(songGain);n.start(0,songAt);songNode=n;
+  songGain.gain.cancelScheduledValues(0);songGain.gain.setValueAtTime(LOUD,AC.currentTime);
+}
+function songPause(){
+  if(!songNode)return;const L=song.to-song.from;songAt=song.from+(songAt-song.from+AC.currentTime-songFrom)%L;
+  songNode.stop();songNode.disconnect();songNode=null;
+}
+function songStart(){songPause();songAt=0;songOn=true;songPlay()}
+/* quieter behind the win and game over screens */
+function songSoft(){if(songNode)songGain.gain.setTargetAtTime(LOUD*.4,AC.currentTime,.5)}
 
 /* ---------- Flight paths ---------- */
 /* smooth curve through points, returned as evenly walkable steps */
@@ -397,7 +418,7 @@ function slot(e){
 function buildWave(){
   const L=LEVELS[G.level],top=H>360?62:48;let n=0;foes=[];
   L.rows.forEach(([k,c],r)=>{for(let i=0;i<c;i++){
-    const m=i>=c/2,e={k,hp:KIND[k].hp,sx:(i-(c-1)/2)*23,sy:top+r*22,x:-50,y:-50,state:'wait',i:0,flash:0,path:ENTRY[r%3](m),
+    const m=i>=c/2,e={k,hp:KIND[k].hp,sx:(i-(c-1)/2)*23,sy:top+r*22,x:-50,y:-50,state:'wait',i:0,flash:0,path:ENTRY[(r+G.wave-1)%3](m),
       wait:r*1.9+(m?i-Math.ceil(c/2):i)*.17,ph:Math.random()*9};
     foes.push(e);n++}});
   diveT=3;
@@ -417,16 +438,17 @@ function aim(e){
 }
 
 /* ---------- Flow ---------- */
-function newGame(level=0,score=0,lives=3){
+const NINE=9; /* she's a cat */
+function newGame(level=0,score=0,lives=NINE){
   Object.assign(G,{score,lives,shots:0,hits:0,paused:false});nextLife=score+6000;
-  cat={x:W/2,tx:W/2,cool:0,inv:0,triple:0,dead:0,walk:0,dir:1};big=null;sfx.start();startLevel(level);
+  cat={x:W/2,tx:W/2,cool:0,inv:0,triple:0,dead:0,walk:0,dir:1};big=null;sfx.start();songStart();startLevel(level);
 }
 function startLevel(n){
   G.level=n;G.mode='ready';G.t=0;G.timer=2;shots=[];bombs=[];toys=[];boss=null;G.wave=1;killsToTreat=14;G.bossDone=false;killsToToy=8;paint();buildWave();
 }
 function addScore(p,x,y,show){
   G.score+=p;if(show)pops.push({x,y,t:.8,s:''+p});
-  if(G.score>=nextLife){nextLife+=9000;if(G.lives<5){G.lives++;pops.push({x:cat.x,y:catY-24,t:1.4,s:'1UP'});sfx.life()}}
+  if(G.score>=nextLife){nextLife+=9000;if(G.lives<NINE){G.lives++;pops.push({x:cat.x,y:catY-24,t:1.4,s:'1UP'});sfx.life()}}
   if(G.score>G.hi){G.hi=G.score;store.set('hi',G.hi)}
 }
 function puff(x,y,cols,n=12,v=70){for(let i=0;i<n;i++){const a=rnd(0,7),s=rnd(.3,1)*v;bits.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-20,t:rnd(.3,.7),c:pick(cols),z:pick([1,2,2,3])})}}
@@ -451,7 +473,7 @@ function moveBig(dt){
   if(!big)return;big.t+=dt;big.flash=Math.max(0,(big.flash||0)-dt);
   if(big.out){big.x+=big.out*230*dt;big.dir=-big.out;if(big.x<-70||big.x>W+70)big=null;return}
   let want=cat.x-34*cat.dir;if(want<13||want>W-13)want=cat.x+34*cat.dir;
-  const step=clamp((want-big.x)*9*dt,-380*dt,380*dt);big.x+=step;
+  const step=clamp((want-big.x)*16*dt,-900*dt,900*dt);big.x+=step;
   if(big.t>.8)big.dir=cat.dir;
 }
 function hurtCat(){
@@ -462,23 +484,23 @@ function hurtCat(){
     return}
   cat.dead=1.5;cat.triple=0;G.lives--;shake=calm?0:.35;puff(cat.x,catY-4,['#1d1613','#cf7429','#fbe6bd'],22,95);meow(true);
 }
-function finish(mode){G.mode=mode;G.timer=0;mode==='win'?sfx.win():sfx.over()}
+function finish(mode){G.mode=mode;G.timer=0;songSoft();mode==='win'?sfx.win():sfx.over()}
 
 function update(dt){
   G.t+=dt;shake=Math.max(0,shake-dt);
   for(const b of bits){b.t-=dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.vy+=140*dt}bits=bits.filter(b=>b.t>0);
   for(const p of pops){p.t-=dt;p.y-=14*dt}pops=pops.filter(p=>p.t>0);
   if(G.mode==='title'||G.mode==='over'||G.mode==='win'){G.timer=(G.timer||0)+dt;return}
-  music(dt);
 
   /* cats */
   moveBig(dt);
   if(cat.dead>0){cat.dead=Math.max(0,cat.dead-dt);if(!cat.dead){if(G.lives<=0)return finish('over');cat.x=cat.tx=W/2;cat.inv=2.2;bombs=[]}}
   else{
     const k=(keys.right?1:0)-(keys.left?1:0),was=cat.x;
-    if(k){cat.x+=k*145*dt;cat.tx=cat.x}else cat.x+=clamp(cat.tx-cat.x,-330*dt,330*dt);
+    if(k){cat.x+=k*145*dt;cat.tx=cat.x}else cat.x+=clamp(cat.tx-cat.x,-1800*dt,1800*dt);
     cat.x=clamp(cat.x,13,W-13);cat.tx=clamp(cat.tx,13,W-13);
-    const moved=Math.abs(cat.x-was);if(moved>.2){cat.walk+=dt*16;if(moved>.5)cat.dir=cat.x>was?-1:1}else cat.walk=0;
+    const moved=Math.abs(cat.x-was);cat.turn=clamp((cat.turn||0)+cat.x-was,-6,6);if(cat.turn>=6)cat.dir=-1;if(cat.turn<=-6)cat.dir=1; /* turn round only on a real change of direction */
+    if(moved>.2)cat.walk+=dt*16;else cat.walk=0;
     cat.inv=Math.max(0,cat.inv-dt);cat.triple=Math.max(0,cat.triple-dt);cat.cool-=dt;
     if((keys.fire||drag)&&cat.cool<=0&&G.mode==='play'&&shots.length<(cat.triple?15:5)*(bigHere()?2:1)){
       cat.cool=.21;G.shots++;cat.pop=.08;sfx.shoot();
@@ -511,10 +533,11 @@ function update(dt){
     diveT=L.dive*(foes.length<6?.55:1)*rnd(.7,1.2);startDive(pick(settled));
   }
 
-  if(!foes.length&&G.wave<(L.waves||1)&&!cat.dead){G.wave++;buildWave();pops.push({x:W/2,y:H*.45,t:1.4,s:'Here come more!'});return}
+  const more=G.wave<(L.waves||1); /* still waves to come: no boss and no level clear yet */
+  if(!foes.length&&more&&!cat.dead){G.wave++;buildWave();pops.push({x:W/2,y:H*.45,t:1.4,s:'Wave '+G.wave+' of '+L.waves});return}
 
   /* boss */
-  if(!foes.length&&!boss&&!G.bossDone&&L.boss){boss={x:W/2,y:-50,hp:36,max:36,t:0,fire:2,flash:0,charge:0,cd:7};sfx.over()}
+  if(!foes.length&&!more&&!boss&&!G.bossDone&&L.boss){boss={x:W/2,y:-50,hp:36,max:36,t:0,fire:2,flash:0,charge:0,cd:7};sfx.boss()}
   if(boss){
     const b=boss;b.t+=dt;b.flash-=dt;const home=H>360?96:74,rage=b.hp<b.max/2;
     if(b.t<1.6)b.y+=(home-b.y)*2.4*dt;
@@ -542,7 +565,7 @@ function update(dt){
     if(!cat.dead&&touches(t.x,t.y,17,18)){t.gone=true;if(t.kind==='treat'){joinBig();continue}cat.triple=9;sfx.toy();meow();pops.push({x:cat.x,y:catY-24,t:1.2,s:'TRIPLE!'})}}
   toys=toys.filter(t=>!t.gone&&t.y<H+10);
 
-  if(!foes.length&&!boss&&(!L.boss||G.bossDone)&&!cat.dead){G.mode='clear';G.timer=2.8;G.bossDone=false;bombs=[];sfx.clear()}
+  if(!foes.length&&!more&&!boss&&(!L.boss||G.bossDone)&&!cat.dead){G.mode='clear';G.timer=2.8;G.bossDone=false;bombs=[];sfx.clear()}
 }
 /* a triple volley counts once towards accuracy */
 let lastHit=0;function landed(s){if(s.id!==lastHit){lastHit=s.id;G.hits++}}
@@ -630,7 +653,7 @@ function draw(){
   for(const b of bits){ctx.fillStyle=b.c;ctx.fillRect(snap(b.x),snap(b.y),b.z,b.z)}
   for(const p of pops)text(p.s,clamp(p.x,p.s.length*4+4,W-p.s.length*4-4),p.y,8,'#ffe98a');
   text(String(G.score).padStart(6,'0'),6,7,8,'#fff','left');text('HI '+String(G.hi).padStart(6,'0'),6,19,8,'#ffe98a','left');
-  ctx.save();ctx.translate(0,H-17);ctx.scale(.5,.5);for(let i=0;i<G.lives-(cat.dead>0?0:1);i++)if(real()){ctx.imageSmoothingEnabled=true;ctx.drawImage(MERA.small.head,10+i*34,-2,32,32)}else ctx.drawImage(S.head,10+i*32,0);ctx.restore();
+  ctx.save();ctx.translate(0,H-17);ctx.scale(.5,.5);if(real()){ctx.imageSmoothingEnabled=true;ctx.drawImage(MERA.small.head,10,-2,32,32)}else ctx.drawImage(S.head,10,0);ctx.restore();text('x'+G.lives,24,H-14,8,'#fff','left');
   text(LEVELS[G.level].name,W-6,H-14,8,'#fff','right');
   if(cat.triple>0){ctx.fillStyle='#17120f';ctx.fillRect(cat.x-11,catY+16,22,4);ctx.fillStyle='#ffe98a';ctx.fillRect(cat.x-10,catY+17,20*cat.triple/9,2)}
   const mid=(H*.5)|0;
@@ -657,7 +680,7 @@ function drawTitle(){
   ctx.save();ctx.scale(3,3);tail(4,4,1,G.t*.7);ctx.restore();img(S.catBig,0,0);ctx.restore()}
   const y=H>360?catY+24:H-27;
   if(calm||G.t%1.2<.85)text(touch?'Tap to start':'Press Enter',W/2,y,12,'#fff');
-  text(touch?'Drag to move and fire':'Arrows move, space fires',W/2,y+(H>360?22:15),8,'#ffe98a');
+  text(touch?'Drag to move and fire':'Mouse or arrow keys',W/2,y+(H>360?22:15),8,'#ffe98a');
 }
 
 /* ---------- Input ---------- */
@@ -677,14 +700,17 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>{const k=KEY[e.code];if(k)keys[k]=false});
 addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;e.preventDefault();window.focus();press();if(!drag)drag={id:e.pointerId,x:e.clientX}});
-addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;
-  if(cat&&!G.paused)cat.tx=clamp(cat.tx+(e.clientX-drag.x)*W/stage.clientWidth*1.3,13,W-13);drag.x=e.clientX});
+/* the mouse steers directly: Mera goes wherever the cursor is, no button needed */
+addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||!cat||G.paused||!live())return;
+  const b=cv.getBoundingClientRect();cat.tx=clamp((e.clientX-b.left)*W/b.width,13,W-13)});
+addEventListener('pointermove',e=>{if(!drag||e.pointerType==='mouse'||e.pointerId!==drag.id)return;
+  if(cat&&!G.paused)cat.tx=clamp(cat.tx+(e.clientX-drag.x)*W/stage.clientWidth*1.5,13,W-13);drag.x=e.clientX});
 for(const n of['pointerup','pointercancel'])addEventListener(n,e=>{wakeIfOn();if(drag&&e.pointerId===drag.id)drag=null});
 const wakeIfOn=()=>{if(AC)wake()}; /* iOS unlocks audio on release */
 for(const n of['touchstart','touchmove','gesturestart'])document.addEventListener(n,e=>{if(!e.target.closest('button'))e.preventDefault()},{passive:false});
 addEventListener('contextmenu',e=>e.preventDefault());
 const live=()=>['ready','play','clear'].includes(G.mode);
-function setPause(p){if(p&&!live())return;G.paused=p;drag=null;for(const k in keys)keys[k]=false;pauseIcon.setAttribute('d',p?'M6 3 L21 12 L6 21Z':'M5 4h5v16H5zM14 4h5v16h-5z');pause.setAttribute('aria-label',p?'Resume':'Pause')}
+function setPause(p){if(p&&!live())return;G.paused=p;if(p||!live())songPause();else songPlay();drag=null;for(const k in keys)keys[k]=false;pauseIcon.setAttribute('d',p?'M6 3 L21 12 L6 21Z':'M5 4h5v16H5zM14 4h5v16h-5z');pause.setAttribute('aria-label',p?'Resume':'Pause')}
 function setMute(m){muted=m;store.set('mute',m?'1':'0');if(out)out.gain.value=m?0:.5;mute.setAttribute('aria-label',m?'Turn sound on':'Turn sound off');
   muteIcon.setAttribute('d','M2 9h5l6-5v16l-6-5H2z'+(m?'M16 8l1.5-1.5 6 7L22 15z M22 6.500l1.500 1.500-6 7L16 13.500z':'M16 8h2v8h-2zM20 5h2v14h-2z'))}
 const lookBtn=document.getElementById('look');
@@ -692,7 +718,7 @@ function setLook(l){look=l;store.set('look',l);lookBtn.textContent=l==='photo'?'
 lookBtn.onclick=()=>{setLook(look==='photo'?'arcade':'photo');lookBtn.blur()};
 const pause=document.getElementById('pause'),mute=document.getElementById('mute'),pauseIcon=document.getElementById('pauseIcon'),muteIcon=document.getElementById('muteIcon');
 pause.onclick=()=>{wake();setPause(!G.paused);pause.blur()};mute.onclick=()=>{setMute(!muted);wake();mute.blur()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)setPause(true)});addEventListener('blur',()=>setPause(true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden){setPause(true);songPause()}else if(!live()&&songOn&&songNode===null){songPlay();songSoft()}});addEventListener('blur',()=>setPause(true));
 
 /* ---------- Sizing and main loop ---------- */
 const stage=document.getElementById('stage'),cv=document.getElementById('game');
